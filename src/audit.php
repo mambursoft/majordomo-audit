@@ -19,6 +19,8 @@ if (empty($session->data['AUTHORIZED'])) {
     exit;
 }
 
+include_once(ROOT . 'lib/audit_ai.php');
+
 $rules = array(
     array(
         'id' => 'create_function',
@@ -188,6 +190,47 @@ foreach ($issues as $list) {
     $total += count($list);
 }
 
+$aiConfig = audit_ai_config();
+$aiMessage = '';
+$aiSuggestion = '';
+$aiFinding = array();
+
+if (isset($_POST['ai_mode']) && $_POST['ai_mode'] === 'settings') {
+    $aiConfig['enabled'] = !empty($_POST['ai_enabled']) ? 1 : 0;
+    $aiConfig['provider'] = isset($_POST['ai_provider']) ? (string)$_POST['ai_provider'] : 'openai';
+    $aiConfig['token'] = isset($_POST['ai_token']) ? trim($_POST['ai_token']) : '';
+    $aiConfig['model'] = isset($_POST['ai_model']) ? trim($_POST['ai_model']) : '';
+    $aiConfig['endpoint'] = isset($_POST['ai_endpoint']) ? trim($_POST['ai_endpoint']) : '';
+    $aiConfig['max_tokens'] = isset($_POST['ai_max_tokens']) ? (int)$_POST['ai_max_tokens'] : 600;
+    $aiConfig = audit_ai_save_config($aiConfig);
+    $aiMessage = 'Настройки AI сохранены';
+}
+
+if (isset($_POST['ai_mode']) && $_POST['ai_mode'] === 'apply') {
+    $aiMessage = audit_ai_apply(
+        isset($_POST['ai_file']) ? (string)$_POST['ai_file'] : '',
+        isset($_POST['ai_line']) ? (int)$_POST['ai_line'] : 0,
+        isset($_POST['ai_replacement']) ? (string)$_POST['ai_replacement'] : ''
+    );
+}
+
+if (!empty($_GET['ai']) && !empty($_GET['rule']) && !empty($_GET['file']) && !empty($_GET['line'])) {
+    $ruleId = (string)$_GET['rule'];
+    foreach ($rules as $rule) {
+        if ($rule['id'] === $ruleId) {
+            $aiFinding = array(
+                'rule' => $rule['id'],
+                'recommendation' => $rule['recommendation'],
+                'file' => (string)$_GET['file'],
+                'line' => (int)$_GET['line'],
+                'snippet' => isset($_GET['snippet']) ? (string)$_GET['snippet'] : '',
+            );
+            $aiSuggestion = audit_ai_suggest($aiFinding);
+            break;
+        }
+    }
+}
+
 ?>
 <!DOCTYPE html>
 <html>
@@ -222,6 +265,48 @@ foreach ($issues as $list) {
     <p><a class="btn btn-primary" href="<?php echo audit_escape(ROOTHTML); ?>audit.php"><?php echo audit_escape(LANG_AUDIT_SCAN_AGAIN); ?></a></p>
     <p class="text-muted"><?php echo audit_escape(LANG_AUDIT_MASS_FIX_NOTE); ?></p>
 
+    <?php if ($aiMessage !== ''): ?>
+        <div class="alert alert-info"><?php echo audit_escape($aiMessage); ?></div>
+    <?php endif; ?>
+
+    <div class="panel panel-default">
+        <div class="panel-heading">AI-исправления</div>
+        <div class="panel-body">
+            <form method="post" class="form-inline">
+                <input type="hidden" name="ai_mode" value="settings">
+                <label><input type="checkbox" name="ai_enabled" value="1" <?php echo !empty($aiConfig['enabled']) ? 'checked' : ''; ?>> Включить</label>
+                <select name="ai_provider" class="form-control">
+                    <?php foreach (audit_ai_providers() as $id => $meta): ?>
+                        <option value="<?php echo audit_escape($id); ?>" <?php echo $aiConfig['provider'] === $id ? 'selected' : ''; ?>><?php echo audit_escape($meta['title']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <input type="password" name="ai_token" class="form-control" placeholder="Токен" value="<?php echo audit_escape($aiConfig['token']); ?>">
+                <input type="text" name="ai_model" class="form-control" placeholder="Модель" value="<?php echo audit_escape($aiConfig['model']); ?>">
+                <input type="text" name="ai_endpoint" class="form-control" placeholder="Endpoint (для Hy4)" value="<?php echo audit_escape($aiConfig['endpoint']); ?>">
+                <input type="number" name="ai_max_tokens" class="form-control" value="<?php echo (int)$aiConfig['max_tokens']; ?>">
+                <button type="submit" class="btn btn-default">Сохранить токен</button>
+            </form>
+            <p class="help-block">Токен хранится локально в cms/audit/ai.json. Запрос к провайдеру выполняется только при нажатии «Предложить исправление».</p>
+        </div>
+    </div>
+
+    <?php if ($aiFinding): ?>
+        <div class="panel panel-primary">
+            <div class="panel-heading">Предложение AI: <?php echo audit_escape($aiFinding['file']); ?>:<?php echo (int)$aiFinding['line']; ?></div>
+            <div class="panel-body">
+                <pre><?php echo audit_escape($aiFinding['snippet']); ?></pre>
+                <form method="post">
+                    <input type="hidden" name="ai_mode" value="apply">
+                    <input type="hidden" name="ai_file" value="<?php echo audit_escape($aiFinding['file']); ?>">
+                    <input type="hidden" name="ai_line" value="<?php echo (int)$aiFinding['line']; ?>">
+                    <textarea name="ai_replacement" class="form-control" rows="4"><?php echo audit_escape($aiSuggestion); ?></textarea>
+                    <p class="help-block">Изучите предложение перед применением. Создаётся резервная копия файла.</p>
+                    <button type="submit" class="btn btn-warning">Применить исправление</button>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <?php if (!$total): ?>
         <div class="alert alert-success"><?php echo audit_escape(LANG_AUDIT_NO_ISSUES); ?></div>
     <?php endif; ?>
@@ -244,6 +329,7 @@ foreach ($issues as $list) {
                         <div>
                             <code><?php echo audit_escape($item['file']); ?>:<?php echo (int)$item['line']; ?></code>
                             <code><?php echo audit_escape($item['snippet']); ?></code>
+                            <a class="btn btn-xs btn-default" href="<?php echo audit_escape(ROOTHTML); ?>audit.php?ai=1&amp;rule=<?php echo rawurlencode($rule['id']); ?>&amp;file=<?php echo rawurlencode($item['file']); ?>&amp;line=<?php echo (int)$item['line']; ?>&amp;snippet=<?php echo rawurlencode($item['snippet']); ?>">Предложить исправление</a>
                         </div>
                     <?php endforeach; ?>
                 </div>
