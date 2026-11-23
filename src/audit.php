@@ -20,6 +20,9 @@ if (empty($session->data['AUTHORIZED'])) {
 }
 
 include_once(ROOT . 'lib/audit_ai.php');
+include_once(ROOT . 'lib/audit_db.php');
+
+$dbTab = isset($_GET['tab']) ? (string)$_GET['tab'] : 'files';
 
 $rules = array(
     array(
@@ -262,6 +265,11 @@ if (!empty($_GET['ai']) && !empty($_GET['rule']) && !empty($_GET['file']) && !em
         <ul class="list-group"><?php echo $versions; ?></ul>
     </div>
 
+    <ul class="nav nav-tabs">
+        <li<?php echo $dbTab === 'files' ? ' class="active"' : ''; ?>><a href="<?php echo audit_escape(ROOTHTML); ?>audit.php?tab=files">Файлы</a></li>
+        <li<?php echo $dbTab === 'db' ? ' class="active"' : ''; ?>><a href="<?php echo audit_escape(ROOTHTML); ?>audit.php?tab=db">База данных (scripts/methods)</a></li>
+    </ul>
+    <div style="padding-top:10px;">
     <p><a class="btn btn-primary" href="<?php echo audit_escape(ROOTHTML); ?>audit.php"><?php echo audit_escape(LANG_AUDIT_SCAN_AGAIN); ?></a></p>
     <p class="text-muted"><?php echo audit_escape(LANG_AUDIT_MASS_FIX_NOTE); ?></p>
 
@@ -269,6 +277,36 @@ if (!empty($_GET['ai']) && !empty($_GET['rule']) && !empty($_GET['file']) && !em
         <div class="alert alert-info"><?php echo audit_escape($aiMessage); ?></div>
     <?php endif; ?>
 
+    <?php if ($dbTab === 'db'): ?>
+        <?php $dbIssues = audit_db_scan(); ?>
+        <?php $dbTotal = 0; foreach ($dbIssues as $dbRule) { $dbTotal += count($dbRule['ITEMS']); } ?>
+        <div class="panel panel-default">
+            <div class="panel-heading">Проверка кода в базе данных (найдено: <?php echo (int)$dbTotal; ?>)</div>
+            <div class="panel-body">
+                <p class="help-block">Сканируются таблицы scripts и methods. Код не выполняется и не изменяется.</p>
+                <?php foreach ($dbIssues as $ruleId => $dbRule): ?>
+                    <?php if (empty($dbRule['ITEMS'])) continue; ?>
+                    <div class="audit-rule">
+                        <h4 class="audit-severity-<?php echo audit_escape($dbRule['INFO']['severity']); ?>">
+                            <?php echo audit_escape($ruleId); ?> (<?php echo count($dbRule['ITEMS']); ?>)
+                        </h4>
+                        <p><?php echo audit_escape($dbRule['INFO']['recommendation']); ?></p>
+                        <div class="audit-locations">
+                            <?php foreach ($dbRule['ITEMS'] as $item): ?>
+                                <div>
+                                    <code><?php echo audit_escape($item['TABLE']); ?> #<?php echo (int)$item['ID']; ?> (<?php echo audit_escape($item['LABEL']); ?>):<?php echo (int)$item['LINE']; ?></code>
+                                    <code><?php echo audit_escape($item['SNIPPET']); ?></code>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+                <?php if (!$dbTotal): ?>
+                    <div class="alert alert-success">Проблем в коде базы данных не найдено.</div>
+                <?php endif; ?>
+            </div>
+        </div>
+    <?php else: ?>
     <div class="panel panel-default">
         <div class="panel-heading">AI-исправления</div>
         <div class="panel-body">
@@ -336,6 +374,8 @@ if (!empty($_GET['ai']) && !empty($_GET['rule']) && !empty($_GET['file']) && !em
             </div>
         </div>
     <?php endforeach; ?>
+    <?php endif; ?>
+    </div>
 </div>
 </body>
 </html>
