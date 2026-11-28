@@ -1,0 +1,9 @@
+{
+  "name": "audit",
+  "version": "1.0.0",
+  "title": "audit",
+  "description": "MajorDoMo module: audit",
+  "author": "mambursoft",
+  "license": "MIT",
+  "min_php": "7.3"
+}
